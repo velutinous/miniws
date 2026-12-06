@@ -1,0 +1,21 @@
+{
+  "name": "miniws",
+  "version": "1.0.0",
+  "description": "A WebSocket server and client built from scratch (RFC 6455) — handshake, framing and masking by hand. Zero dependencies.",
+  "type": "module",
+  "bin": { "miniws": "bin/miniws.js" },
+  "exports": {
+    ".": "./lib/index.js",
+    "./frame": "./lib/frame.js",
+    "./server": "./lib/server.js",
+    "./client": "./lib/client.js"
+  },
+  "files": ["lib", "bin", "LICENSE", "README.md"],
+  "scripts": { "test": "node --test" },
+  "keywords": ["websocket", "rfc6455", "ws", "websocket-server", "websocket-client", "framing", "from-scratch", "zero-dependencies", "networking"],
+  "license": "MIT",
+  "author": "Luca",
+  "repository": { "type": "git", "url": "https://github.com/velutinous/miniws.git" },
+  "homepage": "https://velutinous.github.io/miniws/demo/",
+  "engines": { "node": ">=20" }
+}

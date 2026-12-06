@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miniws demo — WebSocket frames, byte by byte</title>
+<meta name="description" content="Build a WebSocket frame and watch it turn into the exact bytes that go on the wire, and compute a Sec-WebSocket-Accept — using the from-scratch RFC 6455 codec that the Node server runs, live in your browser.">
+<meta property="og:title" content="miniws: WebSocket frames, byte by byte">
+<meta property="og:description" content="Compose a WebSocket frame and see the exact RFC 6455 bytes, masking and all — with the same from-scratch codec the server uses.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://velutinous.github.io/miniws/social.png">
+<meta property="og:url" content="https://velutinous.github.io/miniws/demo/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root { --bg:#0e0e14; --fg:#f4f4f6; --muted:#9a9aa8; --card:#15151d; --line:#2a2a3a; --purple:#7F5AF0; --green:#2CB67D; --amber:#E0A458; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background-image:radial-gradient(60rem 40rem at 8% -10%, rgba(127,90,240,.18), transparent 60%), radial-gradient(60rem 40rem at 112% 8%, rgba(44,182,125,.14), transparent 55%); }
+  .wrap { max-width:1000px; margin:0 auto; padding:52px 22px 80px; }
+  h1 { font-size:clamp(29px,5vw,45px); font-weight:800; letter-spacing:-1.3px; margin:0 0 14px; }
+  h1 .g { background:linear-gradient(100deg,var(--purple),var(--green)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .lede { color:var(--muted); font-size:18px; max-width:72ch; margin:0 0 30px; }
+  .lede a { color:var(--purple); }
+  h2 { font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:36px 0 14px; font-weight:700; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px 22px; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end; }
+  label { display:block; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
+  input, select { font:15px system-ui,sans-serif; border-radius:10px; border:1px solid var(--line); background:#0b0b11; color:var(--fg); padding:11px 13px; }
+  input[type=text]{ font-family:ui-monospace,Menlo,monospace; }
+  .grow { flex:1; min-width:200px; }
+  .checks { display:flex; gap:18px; align-items:center; margin-top:14px; font-size:14px; color:#c9c9d6; }
+  .checks label { display:inline-flex; gap:7px; align-items:center; text-transform:none; letter-spacing:0; font-size:14px; color:#c9c9d6; margin:0; cursor:pointer; }
+  .bytes { margin-top:18px; }
+  pre { margin:0; background:#0b0b11; border:1px solid var(--line); border-radius:10px; padding:14px; overflow:auto; font:13px/1.6 ui-monospace,Menlo,monospace; color:#b9b9c8; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; margin-top:12px; font:12px ui-monospace,monospace; color:var(--muted); }
+  .sw { display:inline-block; width:11px; height:11px; border-radius:3px; vertical-align:-1px; margin-right:5px; }
+  .b-head{background:#3a2d66}.b-len{background:#234d3a}.b-mask{background:#5a4420}.b-data{background:#1f3a5a}
+  .hl-head{color:#b79cff}.hl-len{color:#6fd3a2}.hl-mask{color:#e0a458}.hl-data{color:#7db4ff}
+  .fields { margin-top:16px; display:grid; grid-template-columns:auto 1fr; gap:6px 18px; font-size:14px; }
+  .fields .k { color:var(--muted); } .fields .v { font-family:ui-monospace,Menlo,monospace; color:#e8e8ef; }
+  .accept { font-family:ui-monospace,Menlo,monospace; color:var(--green); word-break:break-all; font-size:15px; }
+  footer { color:var(--muted); font-size:14px; margin-top:40px; text-align:center; }
+  footer a { color:var(--purple); }
+  code.inl { background:#0b0b11; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>WebSocket frames, <span class="g">byte by byte</span></h1>
+  <p class="lede">The browser's own <code class="inl">WebSocket</code> hides the wire format. This page uncovers it: compose a frame and watch the exact <strong>RFC 6455</strong> bytes it becomes — opcode, length, masking key and all — using the same from-scratch codec the <a href="https://github.com/velutinous/miniws">miniws</a> server runs. Below, compute a real <code class="inl">Sec-WebSocket-Accept</code> from a client key.</p>
+
+  <h2>Frame builder</h2>
+  <div class="card">
+    <div class="row">
+      <div class="grow">
+        <label for="msg">Payload (text)</label>
+        <input id="msg" type="text" value="Hello" spellcheck="false">
+      </div>
+      <div>
+        <label for="op">Opcode</label>
+        <select id="op">
+          <option value="1">0x1 TEXT</option>
+          <option value="2">0x2 BINARY</option>
+          <option value="9">0x9 PING</option>
+          <option value="10">0xA PONG</option>
+          <option value="8">0x8 CLOSE</option>
+        </select>
+      </div>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="fin" checked> FIN (final fragment)</label>
+      <label><input type="checkbox" id="mask" checked> Mask (client → server)</label>
+    </div>
+    <div class="bytes">
+      <pre id="hex">—</pre>
+      <div class="legend">
+        <span><span class="sw b-head"></span>header (FIN · opcode · MASK)</span>
+        <span><span class="sw b-len"></span>payload length</span>
+        <span><span class="sw b-mask"></span>masking key</span>
+        <span><span class="sw b-data"></span>payload</span>
+      </div>
+    </div>
+    <div class="fields" id="fields"></div>
+  </div>
+
+  <h2>Handshake: Sec-WebSocket-Accept</h2>
+  <div class="card">
+    <div class="row">
+      <div class="grow">
+        <label for="key">Client's Sec-WebSocket-Key</label>
+        <input id="key" type="text" value="dGhlIHNhbXBsZSBub25jZQ==" spellcheck="false">
+      </div>
+    </div>
+    <div class="fields" style="margin-top:14px">
+      <span class="k">sha1(key + GUID)</span><span class="v" id="digest">—</span>
+      <span class="k">Sec-WebSocket-Accept</span><span class="accept" id="accept">—</span>
+    </div>
+    <p style="color:var(--muted);font-size:13px;margin:14px 0 0">The server appends the fixed GUID <code class="inl">258EAFA5-…-C5AB0DC85B11</code>, takes the SHA-1, and base64-encodes it. The sample key above is the one from RFC 6455 §1.3 — the answer should be <code class="inl">s3pPLMBiTxaQ9kYGzzhZRbK+xOo=</code>.</p>
+  </div>
+
+  <footer>Powered by <a href="https://github.com/velutinous/miniws">miniws</a>. The framing and SHA-1 here are the exact <code class="inl">lib/</code> modules the Node tests verify, running unchanged in your browser.</footer>
+</div>
+
+<script type="module">
+  import { OPCODES, encodeFrame, decodeFrame } from "../lib/frame.js";
+  import { sha1 } from "../lib/sha1.js";
+  import { acceptKey } from "../lib/handshake.js";
+
+  const $ = (id) => document.getElementById(id);
+  const hex2 = (b) => b.toString(16).padStart(2, "0");
+
+  // Classify each byte of a frame so we can colour it: header / length / mask / data.
+  function regions(bytes) {
+    const r = new Array(bytes.length).fill("data");
+    r[0] = "head"; r[1] = "head";
+    let off = 2;
+    const len7 = bytes[1] & 0x7f;
+    const masked = (bytes[1] & 0x80) !== 0;
+    if (len7 === 126) { for (let i = 2; i < 4; i++) r[i] = "len"; off = 4; }
+    else if (len7 === 127) { for (let i = 2; i < 10; i++) r[i] = "len"; off = 10; }
+    if (masked) { for (let i = off; i < off + 4; i++) r[i] = "mask"; off += 4; }
+    return r;
+  }
+
+  function renderHex(bytes) {
+    const r = regions(bytes);
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 16) {
+      let line = "";
+      for (let j = i; j < Math.min(i + 16, bytes.length); j++) {
+        line += `<span class="hl-${r[j]}">${hex2(bytes[j])}</span> `;
+      }
+      out += line.trimEnd() + "\n";
+    }
+    return out.trimEnd() || "—";
+  }
+
+  function buildFrame() {
+    const op = Number($("op").value);
+    const text = $("msg").value;
+    const fin = $("fin").checked;
+    const doMask = $("mask").checked;
+    let frame;
+    try {
+      frame = encodeFrame({ opcode: op, payload: text, fin, mask: doMask });
+    } catch (e) {
+      $("hex").textContent = e.message;
+      $("fields").innerHTML = "";
+      return;
+    }
+    $("hex").innerHTML = renderHex(frame);
+    const dec = decodeFrame(frame);
+    const rows = [
+      ["FIN", fin ? "1" : "0"],
+      ["Opcode", `0x${op.toString(16)} ${dec.opcodeName}`],
+      ["Masked", doMask ? "1" : "0"],
+      ["Payload length", `${dec.length} byte(s)`],
+      ["Total frame size", `${frame.length} byte(s)`],
+    ];
+    $("fields").innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span class="v">${v}</span>`).join("");
+  }
+
+  function hex(bytes) { return [...bytes].map(hex2).join(""); }
+  function computeAccept() {
+    const key = $("key").value;
+    const digest = sha1(new TextEncoder().encode(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+    $("digest").textContent = hex(digest);
+    $("accept").textContent = acceptKey(key);
+  }
+
+  for (const id of ["msg", "op", "fin", "mask"]) $(id).addEventListener("input", buildFrame);
+  $("key").addEventListener("input", computeAccept);
+  buildFrame();
+  computeAccept();
+</script>
+</body>
+</html>
